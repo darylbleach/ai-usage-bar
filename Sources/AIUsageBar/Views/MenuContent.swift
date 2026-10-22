@@ -1,0 +1,83 @@
+import ServiceManagement
+import SwiftUI
+
+struct MenuContent: View {
+    @Environment(UsageStore.self) private var store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Subscription limits")
+                    .font(.headline)
+                Spacer()
+                if store.isRefreshing {
+                    ProgressView().controlSize(.small)
+                } else if let last = store.lastRefresh {
+                    RelativeTimeText(date: last)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            UpdateBanner(updater: store.updater)
+
+            ForEach(ProviderID.allCases) { provider in
+                ProviderCard(snapshot: store.snapshots[provider] ?? .loading(provider))
+            }
+
+            Divider()
+            FooterBar()
+        }
+        .padding(12)
+        .frame(width: 420)
+        .onAppear { store.updater.check() }
+    }
+}
+
+private struct FooterBar: View {
+    @Environment(UsageStore.self) private var store
+    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Button {
+                Task { await store.refresh() }
+            } label: {
+                Label("Refresh", systemImage: "arrow.clockwise")
+            }
+            .keyboardShortcut("r")
+
+            Toggle("Launch at login", isOn: $launchAtLogin)
+                .toggleStyle(.checkbox)
+                .onChange(of: launchAtLogin) { _, enabled in
+                    setLaunchAtLogin(enabled)
+                }
+
+            Spacer()
+
+            SettingsLink {
+                Image(systemName: "gearshape")
+            }
+            .simultaneousGesture(TapGesture().onEnded {
+                NSApp.activate(ignoringOtherApps: true)
+            })
+
+            Button("Quit") { NSApp.terminate(nil) }
+                .keyboardShortcut("q")
+        }
+        .buttonStyle(.borderless)
+        .font(.callout)
+    }
+
+    private func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+        } catch {
+            launchAtLogin = SMAppService.mainApp.status == .enabled
+        }
+    }
+}

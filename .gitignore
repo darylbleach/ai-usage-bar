@@ -1,0 +1,11 @@
+# Build output
+.build/
+build/
+*.xcodeproj/
+.swiftpm/
+
+# macOS
+.DS_Store
+
+# Downloaded update zips
+*.zip
