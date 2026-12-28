@@ -54,7 +54,10 @@ plans), not pay-as-you-go API spend.
   usage). Sessions survive restarts and updates.
 - **Self-updating from a zip.** Drop a new `AIUsageBar*.zip` into Downloads and click **Install**;
   after you confirm, the app builds the new version, replaces itself and relaunches.
-- **Alerts.** A macOS notification when a limit reaches 80 % and again at 90 %.
+- **Alerts.** A macOS notification when a limit reaches 80 % and again at 90 %, and one when a
+  claude.ai or grok.com sign-in expires. Click that one to sign in again.
+- **Recovers by itself.** Refreshes when your Mac wakes or gets back online, and retries brief failures
+  quietly. A warning appears only once the numbers are over 10 minutes old.
 - **Bring your own icons.** Use any icon files you like per service, tinted to match the menu bar.
 - **Launch at login**, refresh on demand (⌘R), automatic refresh every 3 minutes.
 
@@ -170,7 +173,7 @@ Click the menu bar item to open the panel:
 
 ## Settings
 
-- **Alerts:** turn the 80 % and 90 % notifications on or off (on by default). Each limit alerts once per
+- **Alerts:** turn the 80 %, 90 % and expired sign-in notifications on or off (on by default). Each limit alerts once per
   threshold until it resets. macOS asks for permission the first time.
 - **Icons:** open the custom icons folder and reload icons.
 - **Claude:** see whether you're signed in to claude.ai, sign in or out, or paste a session key.
@@ -343,7 +346,7 @@ Sources/AIUsageBar/
     CodexSignIn.swift         runs codex login in Terminal
     CLIRunner.swift           CLI discovery, trust checks, sandbox, JSON-RPC (from LimitBar)
     Updater.swift             installs new versions from ~/Downloads
-    UsageAlerts.swift         80 % and 90 % notifications
+    UsageAlerts.swift         limit and expired sign-in notifications
     Helpers.swift             JSON, dates, Keychain and HTTP helpers
   Providers/
     ClaudeAdapter.swift       claude.ai, then claude -p /usage

@@ -9,7 +9,7 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("Alerts") {
-                Toggle("Notify me at 80% and 90% of a limit", isOn: $alertsEnabled)
+                Toggle("Notify me at 80% and 90% of a limit, and when a sign-in expires", isOn: $alertsEnabled)
                 if alertsEnabled && alertsBlocked {
                     Text("macOS is blocking these. Allow AI Usage Bar in System Settings → Notifications.")
                         .font(.caption)

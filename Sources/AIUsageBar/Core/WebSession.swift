@@ -236,10 +236,27 @@ final class WebSession {
     }
 
     /// Runs `fetch(url)` from inside a loaded page of this site and returns status + body.
+    /// A page that crashed or navigated away since last time is reloaded and tried once more.
     func fetchInPage(_ url: URL) async throws -> (status: Int, body: String) {
+        do {
+            return try await fetchOnce(url)
+        } catch is PageLost {
+            do { return try await fetchOnce(url) } catch is PageLost {
+                throw AdapterError.badResponse("Couldn't reach \(domain). Retrying shortly")
+            }
+        }
+    }
+
+    private struct PageLost: Error {}
+
+    private func fetchOnce(_ url: URL) async throws -> (status: Int, body: String) {
         let web = try await loadedPage()
         let script = """
-        const r = await fetch(url, { credentials: 'include', headers: { 'Accept': 'application/json' } });
+        const r = await fetch(url, {
+            credentials: 'include',
+            headers: { 'Accept': 'application/json' },
+            signal: AbortSignal.timeout(20000),
+        });
         const challenged = r.headers.get('cf-mitigated') === 'challenge';
         return { status: r.status, body: await r.text(), challenged };
         """
@@ -263,9 +280,8 @@ final class WebSession {
         } catch let error as AdapterError {
             throw error
         } catch {
-            // The page may have navigated away (e.g. a challenge); reload next time.
             page = nil
-            throw AdapterError.badResponse("Couldn't reach \(domain). Retrying shortly")
+            throw PageLost()
         }
     }
 

@@ -75,6 +75,11 @@ struct ProviderSnapshot {
     var status: ProviderStatus = .ok
     var updatedAt: Date? = nil
 
+    var isFailure: Bool {
+        if case .failed = status { return true }
+        return false
+    }
+
     var needsSignIn: Bool {
         if case .needsLogin = status { return true }
         return signInHint != nil

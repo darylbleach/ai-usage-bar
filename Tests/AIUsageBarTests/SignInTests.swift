@@ -63,6 +63,24 @@ final class SignInTests: XCTestCase {
     }
 
     @MainActor
+    func testBriefFailuresStayQuiet() {
+        let now = Date()
+        func good(minutesOld: Double) -> ProviderSnapshot {
+            ProviderSnapshot(provider: .claude, windows: [UsageWindow(label: "Weekly", usedPercent: 40)],
+                             updatedAt: now.addingTimeInterval(-minutesOld * 60))
+        }
+        let failed = ProviderSnapshot(provider: .claude, status: .failed("offline"))
+        let signedOut = ProviderSnapshot(provider: .claude, status: .needsLogin("expired"))
+
+        XCTAssertEqual(UsageStore.merge(failed, over: good(minutesOld: 3), now: now).status, .ok)
+        XCTAssertEqual(UsageStore.merge(failed, over: good(minutesOld: 11), now: now).status, .failed("offline"))
+        XCTAssertEqual(UsageStore.merge(failed, over: good(minutesOld: 11), now: now).windows.count, 1)
+        // A lapsed sign-in needs you, so it's never hidden.
+        XCTAssertEqual(UsageStore.merge(signedOut, over: good(minutesOld: 3), now: now).status, .needsLogin("expired"))
+        XCTAssertEqual(UsageStore.merge(failed, over: nil, now: now).status, .failed("offline"))
+    }
+
+    @MainActor
     func testPopUpsOpenAndClose() async throws {
         _ = NSApplication.shared
         let login = WebLoginWindow.claude

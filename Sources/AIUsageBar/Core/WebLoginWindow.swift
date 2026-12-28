@@ -26,7 +26,7 @@ final class WebLoginWindow: NSObject, NSWindowDelegate, WKUIDelegate {
 
     let provider: ProviderID
     var onClose: (() -> Void)?
-    private let session: WebSession
+    let session: WebSession
     private let hint: String
     private let emailLinkDomains: [String]
     private var window: NSWindow?
