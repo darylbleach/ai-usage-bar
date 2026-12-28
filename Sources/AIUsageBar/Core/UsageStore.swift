@@ -11,6 +11,7 @@ final class UsageStore {
     let notifier = UsageNotifier()
 
     @ObservationIgnored private let adapters: [any UsageAdapter]
+    @ObservationIgnored private var attempts: [ProviderID: Int] = [:]
     @ObservationIgnored private var pollTask: Task<Void, Never>?
 
     init(adapters: [any UsageAdapter] = [
@@ -24,7 +25,7 @@ final class UsageStore {
 
         for login in [WebLoginWindow.grok, WebLoginWindow.claude] {
             login.onClose = { [weak self] in
-                Task { await self?.refresh() }
+                Task { await self?.refresh([login.provider]) }
             }
         }
         startPolling()
@@ -43,32 +44,43 @@ final class UsageStore {
     func refresh() async {
         guard !isRefreshing else { return }
         isRefreshing = true
-
-        let adapters = self.adapters
-        let results = await withTaskGroup(of: ProviderSnapshot.self, returning: [ProviderSnapshot].self) { group in
-            for adapter in adapters {
-                group.addTask { await UsageStore.safeFetch(adapter) }
-            }
-            var out: [ProviderSnapshot] = []
-            for await snapshot in group { out.append(snapshot) }
-            return out
-        }
-
-        for var snap in results {
-            // On a failed fetch, keep the last good numbers visible alongside the warning.
-            if snap.status != .ok, snap.windows.isEmpty,
-               let old = snapshots[snap.provider], !old.windows.isEmpty {
-                snap.windows = old.windows
-                snap.updatedAt = old.updatedAt
-                snap.planName = snap.planName ?? old.planName
-            }
-            snapshots[snap.provider] = snap
-        }
-        notifier.check(results)
-
+        await refresh(ProviderID.allCases)
         lastRefresh = Date()
         isRefreshing = false
         updater.check()
+    }
+
+    /// Refreshes some services now, even during a full refresh, so a new sign-in shows at once.
+    func refresh(_ providers: [ProviderID]) async {
+        await withTaskGroup(of: Void.self) { group in
+            for adapter in adapters where providers.contains(adapter.provider) {
+                group.addTask { await self.update(adapter) }
+            }
+        }
+    }
+
+    /// Rechecks cards that are waiting for a sign-in, which may have happened outside the app.
+    func refreshSignedOut() async {
+        await refresh(snapshots.values.filter(\.needsSignIn).map(\.provider))
+    }
+
+    private func update(_ adapter: any UsageAdapter) async {
+        let provider = adapter.provider
+        let attempt = (attempts[provider] ?? 0) + 1
+        attempts[provider] = attempt
+        var snap = await UsageStore.safeFetch(adapter)
+        // A newer attempt, such as one made right after signing in, has the better answer.
+        guard attempts[provider] == attempt else { return }
+
+        // On a failed fetch, keep the last good numbers visible alongside the warning.
+        if snap.status != .ok, snap.windows.isEmpty,
+           let old = snapshots[provider], !old.windows.isEmpty {
+            snap.windows = old.windows
+            snap.updatedAt = old.updatedAt
+            snap.planName = snap.planName ?? old.planName
+        }
+        snapshots[provider] = snap
+        notifier.check([snap])
     }
 
     /// One entry per provider with data: its most-used current window.

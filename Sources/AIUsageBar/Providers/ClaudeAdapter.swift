@@ -12,20 +12,15 @@ struct ClaudeAdapter: UsageAdapter {
     /// Falls back to asking Claude Code itself with `claude -p /usage`, which makes no
     /// model call; Claude Code keeps its own login, and this app never reads it.
     func fetch() async throws -> ProviderSnapshot {
-        var webError: Error?
         do {
             return try await fetchFromWeb()
-        } catch let error as AdapterError {
-            if case .needsLogin = error {} else { webError = error }
-        } catch {
-            webError = error
-        }
-
-        do {
-            return try await fetchFromCLI()
-        } catch {
-            if let webError { throw webError }
-            throw AdapterError.needsLogin("Sign in to claude.ai to track Claude")
+        } catch let webError {
+            guard var snapshot = try? await fetchFromCLI() else { throw webError }
+            // Say so when a sign-in lapses, rather than quietly showing less detail.
+            if await WebSession.claude.connection == .expired {
+                snapshot.signInHint = "Your claude.ai sign-in has expired"
+            }
+            return snapshot
         }
     }
 
@@ -33,18 +28,16 @@ struct ClaudeAdapter: UsageAdapter {
 
     func fetchFromWeb() async throws -> ProviderSnapshot {
         let session = await WebSession.claude
-        await session.restoreSavedCookiesIfNeeded()
-        let cookies = await session.cookies()
-        guard !cookies.isEmpty else {
-            throw AdapterError.needsLogin("Sign in to claude.ai")
-        }
-
-        let org = try await Self.organization(session: session, cookies: cookies)
+        try await session.prepare()
+        let org = try await Self.organization(session: session, cookies: await session.cookies())
         guard let url = URL(string: "https://claude.ai/api/organizations/\(org.id)/usage") else {
             throw AdapterError.badResponse("Bad organization id")
         }
         let (status, body) = try await session.fetchInPage(url)
-        try Self.checkWeb(status)
+        // The session was accepted a moment ago, so a refusal here isn't about signing in.
+        guard (200..<300).contains(status) else {
+            throw AdapterError.badResponse("claude.ai didn't share usage for this account (HTTP \(status))")
+        }
 
         let data = Data(body.utf8)
         Self.saveDebugCopy(data)
@@ -57,16 +50,12 @@ struct ClaudeAdapter: UsageAdapter {
         session: WebSession,
         cookies: [HTTPCookie]
     ) async throws -> (id: String, plan: String?) {
-        let (status, body) = try await session.fetchInPage(URL(string: "https://claude.ai/api/organizations")!)
-        try checkWeb(status)
-        guard let orgs = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [[String: Any]],
-              !orgs.isEmpty else {
+        let data = try await session.read(URL(string: "https://claude.ai/api/organizations")!)
+        let active = cookies.first { $0.name == "lastActiveOrg" }?.value
+        guard let orgs = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]],
+              let org = chooseOrganization(orgs, lastActive: active) else {
             throw AdapterError.badResponse("No Claude organization found")
         }
-
-        // Use the organization you last had open on claude.ai, if known.
-        let active = cookies.first { $0.name == "lastActiveOrg" }?.value
-        let org = orgs.first { ($0["uuid"] as? String) == active } ?? orgs[0]
         guard let id = org["uuid"] as? String else {
             throw AdapterError.badResponse("Claude organization has no id")
         }
@@ -85,11 +74,43 @@ struct ClaudeAdapter: UsageAdapter {
         return (id, plan)
     }
 
-    private static func checkWeb(_ status: Int) throws {
-        switch status {
-        case 200..<300: return
-        case 401, 403: throw AdapterError.needsLogin("Sign in to claude.ai")
-        default: throw AdapterError.badResponse("claude.ai returned HTTP \(status)")
+    /// The organization you last had open on claude.ai, if known. Otherwise the first one
+    /// with chat, because API-only organizations have no plan limits.
+    static func chooseOrganization(_ orgs: [[String: Any]], lastActive: String?) -> [String: Any]? {
+        orgs.first { ($0["uuid"] as? String) == lastActive }
+            ?? orgs.first { ($0["capabilities"] as? [String] ?? []).contains("chat") }
+            ?? orgs.first
+    }
+
+    // MARK: - Session key
+
+    /// Accepts the bare value or a copied `sessionKey=…` cookie. nil if it isn't a session key.
+    static func sessionKey(from pasted: String) -> String? {
+        var key = pasted
+        if let name = key.range(of: "sessionKey=") { key = String(key[name.upperBound...]) }
+        key = String(key.prefix { $0 != ";" })
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'")))
+        guard key.hasPrefix("sk-ant-sid"), !key.contains(where: \.isWhitespace) else { return nil }
+        return key
+    }
+
+    /// Signs in with a pasted key, keeping the previous session if the key doesn't work.
+    @MainActor
+    static func signIn(withSessionKey pasted: String) async throws {
+        guard let key = sessionKey(from: pasted) else {
+            throw AdapterError.badResponse("That isn't a session key. It should start with sk-ant-sid.")
+        }
+        let session = WebSession.claude
+        await session.restoreSavedCookiesIfNeeded()
+        let previous = await session.importCookie(name: "sessionKey", value: key)
+        do {
+            _ = try await ClaudeAdapter().fetchFromWeb()
+        } catch {
+            await session.putBack(previous, name: "sessionKey")
+            if case AdapterError.needsLogin = error {
+                throw AdapterError.badResponse("claude.ai didn't accept that key. Copy a fresh one and try again.")
+            }
+            throw error
         }
     }
 

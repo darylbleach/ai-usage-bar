@@ -1,18 +1,25 @@
 import AppKit
 import Foundation
+import Observation
 import WebKit
 
 /// A signed-in website session (grok.com, claude.ai) used to read usage the way
 /// the site itself does: requests run inside a hidden page of that site, and
 /// cookies are saved to a private file so restarts and updates keep the login.
 @MainActor
+@Observable
 final class WebSession {
+    /// What the site said the last time we asked. A network failure doesn't change it.
+    enum Connection { case unknown, signedOut, expired, signedIn }
+
     nonisolated static let userAgent =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
 
     static let grok = WebSession(
         name: "Grok",
         domain: "grok.com",
+        // Grok signs in through these, and they'd sign you straight back in to the same account.
+        signInDomains: ["x.ai", "spacexsi.com"],
         loginURL: URL(string: "https://grok.com")!,
         pageURL: URL(string: "https://grok.com/dashboard")!,
         fileName: "grok-session.plist",
@@ -22,6 +29,7 @@ final class WebSession {
     static let claude = WebSession(
         name: "Claude",
         domain: "claude.ai",
+        signInDomains: [],
         loginURL: URL(string: "https://claude.ai/login")!,
         pageURL: URL(string: "https://claude.ai/settings/usage")!,
         fileName: "claude-session.plist",
@@ -32,14 +40,18 @@ final class WebSession {
     let domain: String
     let loginURL: URL
     let pageURL: URL
+    private(set) var connection: Connection = .unknown
+    private let signInDomains: [String]
     private let sessionFile: URL
     private let legacyKeychain: (service: String, account: String)?
-    private var page: WKWebView?
-    private var restored = false
+    @ObservationIgnored private var page: WKWebView?
+    @ObservationIgnored private var pageLoadedAt = Date.distantPast
+    @ObservationIgnored private var restored = false
 
     private init(
         name: String,
         domain: String,
+        signInDomains: [String],
         loginURL: URL,
         pageURL: URL,
         fileName: String,
@@ -47,6 +59,7 @@ final class WebSession {
     ) {
         self.name = name
         self.domain = domain
+        self.signInDomains = signInDomains
         self.loginURL = loginURL
         self.pageURL = pageURL
         self.legacyKeychain = legacyKeychain
@@ -57,23 +70,36 @@ final class WebSession {
     // MARK: - Cookies
 
     func cookies() async -> [HTTPCookie] {
+        await cookies(in: [domain])
+    }
+
+    private func cookies(in domains: [String]) async -> [HTTPCookie] {
         let all = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
-        return all.filter { $0.domain.hasSuffix(domain) }
+        return all.filter { cookie in domains.contains { Self.host(cookie.domain, isIn: $0) } }
+    }
+
+    /// "claude.ai", ".claude.ai" and "www.claude.ai" are in "claude.ai"; "notclaude.ai" isn't.
+    nonisolated static func host(_ host: String, isIn domain: String) -> Bool {
+        host == domain || host.hasSuffix(".\(domain)")
     }
 
     func signOut() async {
         let store = WKWebsiteDataStore.default().httpCookieStore
-        for cookie in await cookies() {
+        for cookie in await cookies(in: [domain] + signInDomains) {
             await store.deleteCookie(cookie)
         }
         try? FileManager.default.removeItem(at: sessionFile)
         restored = true
         page = nil
+        connection = .signedOut
     }
 
     /// Adds a cookie copied from your browser, for accounts that can't sign in
     /// inside the app (e.g. Google sign-in, which blocks embedded windows).
-    func importCookie(name: String, value: String) async {
+    /// Returns the cookies it replaced, so a value that doesn't work can be undone with
+    /// `putBack`. Nothing is saved to disk until the site accepts it.
+    func importCookie(name: String, value: String) async -> [HTTPCookie] {
+        let previous = await removeCookies(named: name)
         let properties: [HTTPCookiePropertyKey: Any] = [
             .name: name,
             .value: value,
@@ -82,11 +108,28 @@ final class WebSession {
             .secure: "TRUE",
             .expires: Date().addingTimeInterval(30 * 86_400),
         ]
-        guard let cookie = HTTPCookie(properties: properties) else { return }
-        await WKWebsiteDataStore.default().httpCookieStore.setCookie(cookie)
-        restored = true
+        if let cookie = HTTPCookie(properties: properties) {
+            await WKWebsiteDataStore.default().httpCookieStore.setCookie(cookie)
+        }
         page = nil
-        await saveCookies()
+        return previous
+    }
+
+    func putBack(_ previous: [HTTPCookie], name: String) async {
+        await removeCookies(named: name)
+        for cookie in previous {
+            await WKWebsiteDataStore.default().httpCookieStore.setCookie(cookie)
+        }
+        page = nil
+    }
+
+    @discardableResult
+    private func removeCookies(named name: String) async -> [HTTPCookie] {
+        let matching = (await cookies()).filter { $0.name == name }
+        for cookie in matching {
+            await WKWebsiteDataStore.default().httpCookieStore.deleteCookie(cookie)
+        }
+        return matching
     }
 
     /// Saves cookies (including session cookies WebKit drops on quit) to a
@@ -112,30 +155,47 @@ final class WebSession {
         writePrivately(data)
     }
 
-    /// Once per launch: if WebKit has no cookies for this site, put the saved ones back.
+    /// Once per launch: put back saved cookies that WebKit no longer has. WebKit drops
+    /// session cookies on quit but keeps others, so "has some cookies" doesn't mean signed in.
     func restoreSavedCookiesIfNeeded() async {
         guard !restored else { return }
         restored = true
-        guard (await cookies()).isEmpty else { return }
 
         var saved = try? Data(contentsOf: sessionFile)
-        if saved == nil, let legacy = legacyKeychain,
-           let old = Keychain.genericPasswordWithoutPrompt(service: legacy.service, account: legacy.account) {
-            saved = old
-            writePrivately(old)
-            Keychain.deleteGenericPassword(service: legacy.service, account: legacy.account)
+        // Tried once ever: macOS may show a password dialog for this item, and it shouldn't come back.
+        let triedKeychainKey = "\(domain).triedLegacyKeychain"
+        if saved == nil, let legacy = legacyKeychain, !UserDefaults.standard.bool(forKey: triedKeychainKey) {
+            UserDefaults.standard.set(true, forKey: triedKeychainKey)
+            if let old = Keychain.genericPasswordWithoutPrompt(service: legacy.service, account: legacy.account) {
+                saved = old
+                writePrivately(old)
+                Keychain.deleteGenericPassword(service: legacy.service, account: legacy.account)
+            }
         }
 
         guard let data = saved,
               let list = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [[String: Any]]
         else { return }
 
+        let cookies = list.compactMap { dict in
+            HTTPCookie(properties: Dictionary(
+                uniqueKeysWithValues: dict.map { (HTTPCookiePropertyKey($0.key), $0.value) }))
+        }
         let store = WKWebsiteDataStore.default().httpCookieStore
-        for dict in list {
-            let properties = Dictionary(uniqueKeysWithValues: dict.map { (HTTPCookiePropertyKey($0.key), $0.value) })
-            guard let cookie = HTTPCookie(properties: properties) else { continue }
-            if let expiry = cookie.expiresDate, expiry < Date() { continue }
+        for cookie in Self.cookiesToRestore(saved: cookies, current: await self.cookies()) {
             await store.setCookie(cookie)
+        }
+    }
+
+    /// Saved cookies that haven't expired and that WebKit doesn't already have a newer copy of.
+    nonisolated static func cookiesToRestore(
+        saved: [HTTPCookie], current: [HTTPCookie], now: Date = Date()
+    ) -> [HTTPCookie] {
+        saved.filter { cookie in
+            if let expiry = cookie.expiresDate, expiry < now { return false }
+            return !current.contains {
+                $0.name == cookie.name && $0.domain == cookie.domain && $0.path == cookie.path
+            }
         }
     }
 
@@ -148,12 +208,40 @@ final class WebSession {
 
     // MARK: - Requests
 
+    private func signInError() -> AdapterError {
+        // A session is only saved once it has worked, so a saved one that's refused has expired.
+        let expired = FileManager.default.fileExists(atPath: sessionFile.path)
+        connection = expired ? .expired : .signedOut
+        return .needsLogin(expired ? "Your \(domain) sign-in has expired" : "Sign in to \(domain)")
+    }
+
+    /// Restores the saved session, and fails if there's nothing to sign in with.
+    func prepare() async throws {
+        await restoreSavedCookiesIfNeeded()
+        if (await cookies()).isEmpty { throw signInError() }
+    }
+
+    /// Reads `url` as the signed-in user, noting whether the site still accepts the session.
+    func read(_ url: URL) async throws -> Data {
+        let (status, body) = try await fetchInPage(url)
+        switch status {
+        case 200..<300:
+            connection = .signedIn
+            return Data(body.utf8)
+        case 401, 403:
+            throw signInError()
+        default:
+            throw AdapterError.badResponse("\(domain) returned HTTP \(status)")
+        }
+    }
+
     /// Runs `fetch(url)` from inside a loaded page of this site and returns status + body.
     func fetchInPage(_ url: URL) async throws -> (status: Int, body: String) {
         let web = try await loadedPage()
         let script = """
         const r = await fetch(url, { credentials: 'include', headers: { 'Accept': 'application/json' } });
-        return { status: r.status, body: await r.text() };
+        const challenged = r.headers.get('cf-mitigated') === 'challenge';
+        return { status: r.status, body: await r.text(), challenged };
         """
         do {
             let result = try await web.callAsyncJavaScript(
@@ -165,6 +253,11 @@ final class WebSession {
                   let status = JSONValue.double(dict["status"]),
                   let body = dict["body"] as? String else {
                 throw AdapterError.badResponse("Unexpected result from \(domain)")
+            }
+            if dict["challenged"] as? Bool == true {
+                // A bot check, not a sign-out. Loading the page afresh usually clears it.
+                if Date().timeIntervalSince(pageLoadedAt) > 60 { page = nil }
+                throw AdapterError.badResponse("\(domain) is checking your browser. Retrying shortly")
             }
             return (Int(status), body)
         } catch let error as AdapterError {
@@ -193,6 +286,7 @@ final class WebSession {
         web.navigationDelegate = nil
 
         page = web
+        pageLoadedAt = Date()
         return web
     }
 }
@@ -228,93 +322,5 @@ private final class PageLoader: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         finish(error)
-    }
-}
-
-/// A plain window showing the site. Sign in normally; it closes itself once
-/// usage can be read, then the menu refreshes.
-@MainActor
-final class WebLoginWindow: NSObject, NSWindowDelegate {
-    static let grok = WebLoginWindow(session: .grok, provider: .grok)
-    static let claude = WebLoginWindow(session: .claude, provider: .claude)
-
-    static func forProvider(_ provider: ProviderID) -> WebLoginWindow? {
-        switch provider {
-        case .grok: return grok
-        case .claude: return claude
-        default: return nil
-        }
-    }
-
-    var onClose: (() -> Void)?
-    private let session: WebSession
-    private let provider: ProviderID
-    private var window: NSWindow?
-    private var checkTask: Task<Void, Never>?
-
-    private init(session: WebSession, provider: ProviderID) {
-        self.session = session
-        self.provider = provider
-    }
-
-    private func canReadUsage() async -> Bool {
-        switch provider {
-        case .grok: return (try? await GrokAdapter().fetch()) != nil
-        case .claude: return (try? await ClaudeAdapter().fetchFromWeb()) != nil
-        default: return false
-        }
-    }
-
-    func show() {
-        if let window {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()
-        let webView = WKWebView(frame: .zero, configuration: config)
-        webView.customUserAgent = WebSession.userAgent
-        webView.load(URLRequest(url: session.loginURL))
-
-        let w = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 960, height: 720),
-            styleMask: [.titled, .closable, .resizable, .miniaturizable],
-            backing: .buffered,
-            defer: false
-        )
-        w.title = "Sign in to \(session.name)"
-        w.contentView = webView
-        w.isReleasedWhenClosed = false
-        w.delegate = self
-        w.center()
-        window = w
-
-        w.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        startWatchingForSignIn()
-    }
-
-    /// Sites sign in without a full page load, so poll until usage can be read.
-    private func startWatchingForSignIn() {
-        checkTask?.cancel()
-        checkTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(3))
-                guard let self else { return }
-                if await self.canReadUsage() {
-                    self.window?.close()
-                    return
-                }
-            }
-        }
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        checkTask?.cancel()
-        checkTask = nil
-        window = nil
-        onClose?()
     }
 }

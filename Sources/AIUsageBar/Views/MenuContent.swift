@@ -30,7 +30,10 @@ struct MenuContent: View {
         }
         .padding(12)
         .frame(width: 420)
-        .onAppear { store.updater.check() }
+        .onAppear {
+            store.updater.check()
+            Task { await store.refreshSignedOut() }
+        }
     }
 }
 

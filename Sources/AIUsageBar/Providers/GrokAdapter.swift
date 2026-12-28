@@ -18,27 +18,15 @@ struct GrokAdapter: UsageAdapter {
 
     func fetch() async throws -> ProviderSnapshot {
         let session = await WebSession.grok
-        await session.restoreSavedCookiesIfNeeded()
-        guard !(await session.cookies()).isEmpty else {
-            throw AdapterError.needsLogin("Sign in to grok.com")
-        }
+        try await session.prepare()
         guard let endpoint = GrokConfig.endpoint else {
             throw AdapterError.notConfigured("Add the usage endpoint in Settings")
         }
 
-        let (status, body) = try await session.fetchInPage(endpoint)
-        switch status {
-        case 200..<300:
-            break
-        case 401:
-            throw AdapterError.needsLogin("Grok session expired. Sign in again")
-        default:
-            throw AdapterError.badResponse("Grok returned HTTP \(status). Try signing in again")
-        }
-
+        let data = try await session.read(endpoint)
         let usage: GrokUsageStatus
         do {
-            usage = try JSONDecoder().decode(GrokUsageStatus.self, from: Data(body.utf8))
+            usage = try JSONDecoder().decode(GrokUsageStatus.self, from: data)
         } catch {
             throw AdapterError.badResponse("Grok usage format changed")
         }

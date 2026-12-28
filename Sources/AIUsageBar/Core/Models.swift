@@ -70,8 +70,15 @@ struct ProviderSnapshot {
     var planName: String? = nil
     var windows: [UsageWindow] = []
     var note: String? = nil
+    /// Set when these numbers are fine but signing in again would give better ones.
+    var signInHint: String? = nil
     var status: ProviderStatus = .ok
     var updatedAt: Date? = nil
+
+    var needsSignIn: Bool {
+        if case .needsLogin = status { return true }
+        return signInHint != nil
+    }
 
     /// The most-used window, which is the one that will block you first.
     var peakPercent: Double? { windows.map(\.usedPercent).max() }
