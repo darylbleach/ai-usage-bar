@@ -42,7 +42,7 @@ struct ProviderCard: View {
     private var statusLine: some View {
         switch snapshot.status {
         case .ok:
-            EmptyView()
+            if let hint = snapshot.signInHint { signInRow(hint) }
         case .loading:
             Text("Loading…")
                 .font(.caption)
@@ -57,14 +57,22 @@ struct ProviderCard: View {
                 .foregroundStyle(.orange)
                 .lineLimit(2)
         case .needsLogin(let message):
-            HStack {
-                Label(message, systemImage: "person.crop.circle.badge.exclamationmark")
-                    .font(.caption)
-                Spacer()
-                if let login = WebLoginWindow.forProvider(snapshot.provider) {
-                    Button("Sign in") { login.show() }
-                        .controlSize(.small)
-                }
+            signInRow(message)
+        }
+    }
+
+    private func signInRow(_ message: String) -> some View {
+        HStack {
+            Label(message, systemImage: "person.crop.circle.badge.exclamationmark")
+                .font(.caption)
+            Spacer()
+            if let login = WebLoginWindow.forProvider(snapshot.provider) {
+                Button("Sign in") { login.show() }
+                    .controlSize(.small)
+            } else if snapshot.provider == .codex {
+                Button("Sign in") { CodexSignIn.start() }
+                    .controlSize(.small)
+                    .help("Runs codex login in Terminal")
             }
         }
     }

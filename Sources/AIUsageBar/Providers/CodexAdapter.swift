@@ -50,7 +50,7 @@ struct CodexAdapter: UsageAdapter {
                        notify: "initialized", method: "account/rateLimits/read", extraEnv: box.env) {
         case .failed(let message):
             return .failure(signedOutText(message)
-                ? .needsLogin("Run codex login in Terminal")
+                ? .needsLogin("Sign in to Codex")
                 : .badResponse("Codex gave no limits"))
         case .ok(let result):
             return snapshot(fromServer: result)

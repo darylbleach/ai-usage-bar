@@ -51,6 +51,8 @@ struct AlertTracker: Codable, Equatable {
 final class UsageNotifier: NSObject, UNUserNotificationCenterDelegate {
     nonisolated static let enabledKey = "alerts.enabled"
     private static let trackerKey = "alerts.tracker"
+    private static let expiredKey = "alerts.expiredSignIns"
+    private static let signInPrefix = "signin|"
 
     private var tracker: AlertTracker
 
@@ -100,6 +102,40 @@ final class UsageNotifier: NSObject, UNUserNotificationCenterDelegate {
         if tracker != before {
             UserDefaults.standard.set(try? JSONEncoder().encode(tracker), forKey: Self.trackerKey)
         }
+    }
+
+    /// Says once that a website sign-in has expired, and not again until you've signed in.
+    func checkSignIn(_ provider: ProviderID, connection: WebSession.Connection) {
+        guard isEnabled, let center else { return }
+        var told = UserDefaults.standard.stringArray(forKey: Self.expiredKey) ?? []
+        if connection == .signedIn, told.contains(provider.rawValue) {
+            told.removeAll { $0 == provider.rawValue }
+        } else if connection == .expired, !told.contains(provider.rawValue) {
+            told.append(provider.rawValue)
+            let content = UNMutableNotificationContent()
+            content.title = "\(provider.displayName) needs you to sign in again"
+            content.body = "Click to open the sign-in window."
+            center.add(UNNotificationRequest(identifier: Self.signInPrefix + provider.rawValue,
+                                             content: content, trigger: nil),
+                       withCompletionHandler: nil)
+        } else {
+            return
+        }
+        UserDefaults.standard.set(told, forKey: Self.expiredKey)
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let id = response.notification.request.identifier
+        Task { @MainActor in
+            guard id.hasPrefix(Self.signInPrefix),
+                  let provider = ProviderID(rawValue: String(id.dropFirst(Self.signInPrefix.count))) else { return }
+            WebLoginWindow.forProvider(provider)?.show()
+        }
+        completionHandler()
     }
 
     /// Show the banner even while the menu or settings window is active.

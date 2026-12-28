@@ -54,7 +54,10 @@ plans), not pay-as-you-go API spend.
   usage). Sessions survive restarts and updates.
 - **Self-updating from a zip.** Drop a new `AIUsageBar*.zip` into Downloads and click **Install**;
   after you confirm, the app builds the new version, replaces itself and relaunches.
-- **Alerts.** A macOS notification when a limit reaches 80 % and again at 90 %.
+- **Alerts.** A macOS notification when a limit reaches 80 % and again at 90 %, and one when a
+  claude.ai or grok.com sign-in expires. Click that one to sign in again.
+- **Recovers by itself.** Refreshes when your Mac wakes or gets back online, and retries brief failures
+  quietly. A warning appears only once the numbers are over 10 minutes old.
 - **Bring your own icons.** Use any icon files you like per service, tinted to match the menu bar.
 - **Launch at login**, refresh on demand (⌘R), automatic refresh every 3 minutes.
 
@@ -109,17 +112,23 @@ The app works with whatever you have; services you haven't set up simply show wh
 2. Log in to claude.ai in the window that opens, using the account and organization whose limits you
    want to see. The window closes by itself once usage can be read.
 
-**Google accounts:** Google blocks sign-in inside embedded app windows. Use **Continue with email**
-and enter the code claude.ai emails you. If that isn't possible, copy the `sessionKey` cookie for
-claude.ai from your browser (Chrome: ⌥⌘I → Application → Cookies → `https://claude.ai`) and paste it
-into **Settings → Claude → Session key**. Treat that value like a password; paste it only into the app.
+**Easiest way in:** choose **Continue with email**. In the email claude.ai sends, right-click the
+sign-in button, copy its link, and click **Paste Email Link** at the bottom of the window. (Clicking the
+link opens your browser and signs you in there instead of in the app.)
+
+**Google accounts:** the Google pop-up opens, but Google may refuse to sign in inside an app window. Use
+email with the same address. If that isn't possible, copy the `sessionKey` cookie for claude.ai from your
+browser (Chrome: ⌥⌘I → Application → Cookies → `https://claude.ai`) and paste it into **Settings → Claude
+→ Use a session key instead**. The app checks the key before keeping it. Treat that value like a
+password; paste it only into the app.
 
 If you don't sign in to claude.ai, the app falls back to asking Claude Code (`claude -p /usage`), which
 works as long as Claude Code is installed and signed in.
 
 ### Codex
 
-Nothing to do if you already use the Codex CLI and have run `codex login`. The app reads the limits
+Nothing to do if you already use the Codex CLI and are signed in. If you aren't, **Sign in** on the Codex
+card opens Terminal and runs `codex login` for you; Codex keeps that login and the app never sees it. The app reads the limits
 Codex records on every prompt, and asks the Codex CLI directly when those are out of date.
 
 ### Antigravity
@@ -164,11 +173,11 @@ Click the menu bar item to open the panel:
 
 ## Settings
 
-- **Alerts:** turn the 80 % and 90 % notifications on or off (on by default). Each limit alerts once per
+- **Alerts:** turn the 80 %, 90 % and expired sign-in notifications on or off (on by default). Each limit alerts once per
   threshold until it resets. macOS asks for permission the first time.
 - **Icons:** open the custom icons folder and reload icons.
-- **Claude:** sign in or out of claude.ai, or paste a session key.
-- **Grok:** sign in or out of grok.com, and optionally override the usage endpoint if grok.com moves it
+- **Claude:** see whether you're signed in to claude.ai, sign in or out, or paste a session key.
+- **Grok:** see whether you're signed in to grok.com, sign in or out, and optionally override the usage endpoint if grok.com moves it
   (leave empty to use the built-in one).
 
 ## Custom icons
@@ -304,8 +313,10 @@ cookies and bot-protection clearance as the website itself.
 | Problem | What to do |
 |---|---|
 | Claude says **Sign in to claude.ai** | Sign in from the card. With a Google account, use email sign-in or paste the session key. |
+| Claude says **sign-in has expired** but still shows numbers | They're coming from Claude Code. Sign in again from the card to get every limit back. |
+| The sign-in window says usage couldn't be read | You're signed in, but the site returned no limits, for example on a plan without them. |
 | Claude shows only some limits, or odd labels | Check `~/Library/Logs/AIUsageBar/claude-usage.json`; the response format may have changed. |
-| Codex shows **updated Nd ago** | The Codex CLI isn't installed in a standard place, or isn't signed in. Run `codex login`, or point the app at it: `defaults write com.example.AIUsageBar codexPath /full/path/to/codex`. |
+| Codex shows **updated Nd ago** | The Codex CLI isn't installed in a standard place, or isn't signed in. Click **Sign in** on the card if it's there, or point the app at it: `defaults write com.example.AIUsageBar codexPath /full/path/to/codex`. |
 | Antigravity says **Open Antigravity to update quota** | Open Antigravity, or install and sign in to the `agy` CLI. |
 | Antigravity says **Argon not found** | Argon isn't in your Antigravity quota; adjust `trackedModels`. |
 | Grok says **session expired** or an HTTP error | Sign in again from the card. If grok.com moved its endpoint, set the new one in Settings. |
@@ -330,10 +341,12 @@ Sources/AIUsageBar/
   Core/
     Models.swift              providers, usage windows, snapshots, adapter protocol
     UsageStore.swift          polling, merging results, menu bar summary
-    WebSession.swift          hidden-page website sessions and sign-in windows
+    WebSession.swift          hidden-page website sessions
+    WebLoginWindow.swift      website sign-in windows
+    CodexSignIn.swift         runs codex login in Terminal
     CLIRunner.swift           CLI discovery, trust checks, sandbox, JSON-RPC (from LimitBar)
     Updater.swift             installs new versions from ~/Downloads
-    UsageAlerts.swift         80 % and 90 % notifications
+    UsageAlerts.swift         limit and expired sign-in notifications
     Helpers.swift             JSON, dates, Keychain and HTTP helpers
   Providers/
     ClaudeAdapter.swift       claude.ai, then claude -p /usage
