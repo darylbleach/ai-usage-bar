@@ -88,7 +88,7 @@ final class SignInTests: XCTestCase {
         page.uiDelegate = login
         page.loadHTMLString("<script>const p = window.open('about:blank')</script>", baseURL: nil)
         try await waitUntil { login.popups.count == 1 }
-        page.evaluateJavaScript("p.close()", completionHandler: nil)
+        _ = try await page.evaluateJavaScript("p.close(); true")
         try await waitUntil { login.popups.isEmpty }
     }
 
