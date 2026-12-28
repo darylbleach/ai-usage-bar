@@ -39,8 +39,14 @@ struct AntigravityAdapter: UsageAdapter {
     private static func cliSnapshot() -> ProviderSnapshot? {
         guard case .ok(let bin) = CLI.find("agy"),
               let box = Sandbox.wrap(.antigravity, bin, ["-p", "/quota", "--output-format", "json", "--print-timeout", "30s"]),
-              let out = CLI.run(box.argv[0], Array(box.argv.dropFirst()), timeout: 40, extraEnv: box.env, envFor: box.binary),
-              let obj = (try? JSONSerialization.jsonObject(with: out.data)) as? [String: Any],
+              let out = CLI.run(box.argv[0], Array(box.argv.dropFirst()), timeout: 40, extraEnv: box.env, envFor: box.binary)
+        else { return nil }
+        return snapshot(fromCLI: out.data)
+    }
+
+    /// Parses the JSON printed by `agy -p /quota --output-format json`.
+    static func snapshot(fromCLI json: Data) -> ProviderSnapshot? {
+        guard let obj = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any],
               let data = (obj["command"] as? [String: Any])?["data"] as? [String: Any],
               let groups = data["groups"] as? [[String: Any]] else { return nil }
 

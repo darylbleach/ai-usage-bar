@@ -18,6 +18,8 @@ jobs:
         run: |
           swift --version
           ./bundle.sh 2>&1 | tee build.log
+      - name: Test
+        run: swift test
       - name: Fail on compiler warnings
         run: |
           if grep "warning:" build.log; then exit 1; fi

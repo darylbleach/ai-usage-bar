@@ -47,13 +47,14 @@ enum JSONValue {
         Date(timeIntervalSince1970: n > 1e12 ? n / 1000 : n)
     }
 
-    private static let iso: ISO8601DateFormatter = {
+    // ISO8601DateFormatter is thread-safe, and these are never changed after creation.
+    nonisolated(unsafe) private static let iso: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime]
         return f
     }()
 
-    private static let isoFractional: ISO8601DateFormatter = {
+    nonisolated(unsafe) private static let isoFractional: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f
@@ -61,21 +62,6 @@ enum JSONValue {
 }
 
 enum Keychain {
-    /// Reads a generic password item. Reading another app's item (e.g. Claude Code's)
-    /// makes macOS ask once — choose "Always Allow".
-    static func genericPassword(service: String, account: String? = nil) -> Data? {
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        if let account { query[kSecAttrAccount as String] = account }
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
-        return result as? Data
-    }
-
     /// Reads an item without asking for Touch ID or a password to unlock it.
     /// macOS can still show its "wants to use your confidential information" dialog
     /// for an item created by a different app or an earlier ad-hoc signed build.
@@ -93,20 +79,6 @@ enum Keychain {
         var result: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
         return result as? Data
-    }
-
-    /// Creates or replaces this app's own item.
-    static func setGenericPassword(_ data: Data, service: String, account: String) {
-        let base: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        SecItemDelete(base as CFDictionary)
-        var item = base
-        item[kSecValueData as String] = data
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        SecItemAdd(item as CFDictionary, nil)
     }
 
     static func deleteGenericPassword(service: String, account: String) {
@@ -149,19 +121,5 @@ enum HTTP {
             let body = String(data: data.prefix(160), encoding: .utf8) ?? ""
             throw AdapterError.badResponse("HTTP \(http.statusCode) \(body)")
         }
-    }
-}
-
-enum JWT {
-    /// Decodes a JWT's payload without verifying it (display purposes only).
-    static func payload(_ token: String) -> [String: Any]? {
-        let parts = token.split(separator: ".")
-        guard parts.count >= 2 else { return nil }
-        var b64 = String(parts[1])
-            .replacingOccurrences(of: "-", with: "+")
-            .replacingOccurrences(of: "_", with: "/")
-        while b64.count % 4 != 0 { b64 += "=" }
-        guard let data = Data(base64Encoded: b64) else { return nil }
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 }

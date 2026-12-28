@@ -8,6 +8,7 @@ final class UsageStore {
     var lastRefresh: Date?
     var isRefreshing = false
     let updater = Updater()
+    let notifier = UsageNotifier()
 
     @ObservationIgnored private let adapters: [any UsageAdapter]
     @ObservationIgnored private var pollTask: Task<Void, Never>?
@@ -63,6 +64,7 @@ final class UsageStore {
             }
             snapshots[snap.provider] = snap
         }
+        notifier.check(results)
 
         lastRefresh = Date()
         isRefreshing = false

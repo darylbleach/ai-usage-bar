@@ -19,7 +19,7 @@ struct CodexAdapter: UsageAdapter {
     }
 
     func fetch() async throws -> ProviderSnapshot {
-        let fromLogs = logsSnapshot()
+        let fromLogs = logsSnapshot(in: codexHome.appendingPathComponent("sessions"))
         if let logs = fromLogs, let at = logs.updatedAt, Date().timeIntervalSince(at) < 10 * 60 {
             return logs
         }
@@ -53,37 +53,41 @@ struct CodexAdapter: UsageAdapter {
                 ? .needsLogin("Run codex login in Terminal")
                 : .badResponse("Codex gave no limits"))
         case .ok(let result):
-            guard let limits = result["rateLimits"] as? [String: Any] else {
-                return .failure(.badResponse("Codex gave no limits"))
-            }
-            let windows = ["primary", "secondary"].compactMap { key -> UsageWindow? in
-                guard let w = limits[key] as? [String: Any],
-                      let used = JSONValue.double(w["usedPercent"]) else { return nil }
-                return UsageWindow(
-                    label: label(forMinutes: JSONValue.double(w["windowDurationMins"])),
-                    usedPercent: used,
-                    resetsAt: JSONValue.date(w["resetsAt"])
-                )
-            }
-            guard !windows.isEmpty else { return .failure(.badResponse("Codex gave no limits")) }
-
-            let plan = (limits["planType"] as? String).map { "ChatGPT \($0.capitalized)" }
-            let credits = ((result["rateLimitResetCredits"] as? [String: Any])?["credits"] as? [[String: Any]] ?? [])
-                .filter { ($0["status"] as? String) == "available" }
-                .compactMap { JSONValue.date($0["expiresAt"]) }
-                .sorted()
-            var note: String?
-            if let next = credits.first {
-                note = "\(credits.count) free full reset\(credits.count == 1 ? "" : "s") available, next expires \(ResetFormat.string(next))"
-            }
-            return .success(ProviderSnapshot(provider: .codex, planName: plan, windows: windows, note: note, updatedAt: Date()))
+            return snapshot(fromServer: result)
         }
+    }
+
+    /// Parses the result of `account/rateLimits/read`.
+    static func snapshot(fromServer result: [String: Any]) -> Result<ProviderSnapshot, AdapterError> {
+        guard let limits = result["rateLimits"] as? [String: Any] else {
+            return .failure(.badResponse("Codex gave no limits"))
+        }
+        let windows = ["primary", "secondary"].compactMap { key -> UsageWindow? in
+            guard let w = limits[key] as? [String: Any],
+                  let used = JSONValue.double(w["usedPercent"]) else { return nil }
+            return UsageWindow(
+                label: label(forMinutes: JSONValue.double(w["windowDurationMins"])),
+                usedPercent: used,
+                resetsAt: JSONValue.date(w["resetsAt"])
+            )
+        }
+        guard !windows.isEmpty else { return .failure(.badResponse("Codex gave no limits")) }
+
+        let plan = planName(limits["planType"])
+        let credits = ((result["rateLimitResetCredits"] as? [String: Any])?["credits"] as? [[String: Any]] ?? [])
+            .filter { ($0["status"] as? String) == "available" }
+            .compactMap { JSONValue.date($0["expiresAt"]) }
+            .sorted()
+        var note: String?
+        if let next = credits.first {
+            note = "\(credits.count) free full reset\(credits.count == 1 ? "" : "s") available, next expires \(ResetFormat.string(next))"
+        }
+        return .success(ProviderSnapshot(provider: .codex, planName: plan, windows: windows, note: note, updatedAt: Date()))
     }
 
     // MARK: - Free (session logs)
 
-    private func logsSnapshot() -> ProviderSnapshot? {
-        let sessions = codexHome.appendingPathComponent("sessions")
+    func logsSnapshot(in sessions: URL) -> ProviderSnapshot? {
         guard FileManager.default.fileExists(atPath: sessions.path) else { return nil }
 
         for file in newestLogs(in: sessions, limit: 8) {
@@ -94,7 +98,7 @@ struct CodexAdapter: UsageAdapter {
             if windows.isEmpty { continue }
             return ProviderSnapshot(
                 provider: .codex,
-                planName: planName(),
+                planName: Self.planName(found.limits["plan_type"]),
                 windows: windows,
                 note: "From your last Codex session",
                 updatedAt: found.timestamp
@@ -162,15 +166,9 @@ struct CodexAdapter: UsageAdapter {
 
     // MARK: - Plan name
 
-    private func planName() -> String? {
-        let url = codexHome.appendingPathComponent("auth.json")
-        guard let data = try? Data(contentsOf: url),
-              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let tokens = obj["tokens"] as? [String: Any],
-              let idToken = tokens["id_token"] as? String,
-              let claims = JWT.payload(idToken),
-              let auth = claims["https://api.openai.com/auth"] as? [String: Any],
-              let plan = auth["chatgpt_plan_type"] as? String else { return nil }
+    /// The plan Codex reports next to its limits, e.g. "plus" → "ChatGPT Plus".
+    private static func planName(_ any: Any?) -> String? {
+        guard let plan = any as? String, !plan.isEmpty else { return nil }
         return "ChatGPT \(plan.capitalized)"
     }
 }

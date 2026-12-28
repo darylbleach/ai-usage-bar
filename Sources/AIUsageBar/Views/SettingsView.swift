@@ -3,10 +3,25 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(UsageStore.self) private var store
     @AppStorage(GrokConfig.endpointKey) private var grokEndpoint = ""
+    @AppStorage(UsageNotifier.enabledKey) private var alertsEnabled = true
+    @State private var alertsBlocked = false
     @State private var claudeSessionKey = ""
 
     var body: some View {
         Form {
+            Section("Alerts") {
+                Toggle("Notify me at 80% and 90% of a limit", isOn: $alertsEnabled)
+                if alertsEnabled && alertsBlocked {
+                    Text("macOS is blocking these. Allow AI Usage Bar in System Settings → Notifications.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+            .task(id: alertsEnabled) {
+                guard alertsEnabled else { return }
+                alertsBlocked = !(await store.notifier.requestPermission())
+            }
+
             Section("Icons") {
                 Text("Add claude, codex, antigravity and grok as .pdf or .png files to use your own icons in the menu bar and cards.")
                     .font(.caption)

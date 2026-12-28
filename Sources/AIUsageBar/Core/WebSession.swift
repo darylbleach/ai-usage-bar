@@ -253,11 +253,11 @@ final class WebLoginWindow: NSObject, NSWindowDelegate {
 
     var onClose: (() -> Void)?
     private let session: WebSession
-    private let verify: () async -> Bool
+    private let verify: @MainActor () async -> Bool
     private var window: NSWindow?
     private var checkTask: Task<Void, Never>?
 
-    private init(session: WebSession, verify: @escaping () async -> Bool) {
+    private init(session: WebSession, verify: @escaping @MainActor () async -> Bool) {
         self.session = session
         self.verify = verify
     }
