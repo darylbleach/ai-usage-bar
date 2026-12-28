@@ -32,7 +32,7 @@ struct ClaudeAdapter: UsageAdapter {
     // MARK: - claude.ai
 
     func fetchFromWeb() async throws -> ProviderSnapshot {
-        let session = WebSession.claude
+        let session = await WebSession.claude
         await session.restoreSavedCookiesIfNeeded()
         let cookies = await session.cookies()
         guard !cookies.isEmpty else {
@@ -118,7 +118,12 @@ struct ClaudeAdapter: UsageAdapter {
                                 timeout: 40) else {
             return .failure(.badResponse("Claude Code timed out"))
         }
-        guard let obj = (try? JSONSerialization.jsonObject(with: out.data)) as? [String: Any],
+        return snapshot(fromCLI: out.data)
+    }
+
+    /// Parses the JSON printed by `claude -p /usage --output-format json`.
+    static func snapshot(fromCLI data: Data) -> Result<ProviderSnapshot, AdapterError> {
+        guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let text = obj["result"] as? String, !signedOutText(text) else {
             return .failure(.needsLogin("Sign in to claude.ai to track Claude"))
         }
@@ -172,7 +177,7 @@ struct ClaudeAdapter: UsageAdapter {
 
     // MARK: - Parsing
 
-    private static func snapshot(from data: Data, plan: String?) throws -> ProviderSnapshot {
+    static func snapshot(from data: Data, plan: String?) throws -> ProviderSnapshot {
         guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             throw AdapterError.badResponse("Unexpected Claude usage format")
         }

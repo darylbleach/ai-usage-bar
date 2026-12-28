@@ -53,7 +53,8 @@ plans), not pay-as-you-go API spend.
   own usage pages are, which gives details the CLIs don't (Claude per-model limits, Grok extra
   usage). Sessions survive restarts and updates.
 - **Self-updating from a zip.** Drop a new `AIUsageBar*.zip` into Downloads and click **Install**;
-  the app builds the new version, replaces itself and relaunches.
+  after you confirm, the app builds the new version, replaces itself and relaunches.
+- **Alerts.** A macOS notification when a limit reaches 80 % and again at 90 %.
 - **Bring your own icons.** Use any icon files you like per service, tinted to match the menu bar.
 - **Launch at login**, refresh on demand (⌘R), automatic refresh every 3 minutes.
 
@@ -69,7 +70,8 @@ plans), not pay-as-you-go API spend.
 ## Requirements
 
 - macOS 14 (Sonoma) or later, Apple silicon or Intel.
-- Xcode 15+ or the Command Line Tools (`xcode-select --install`) to build.
+- Xcode 16+ or its Command Line Tools (`xcode-select --install`) to build. Running the tests
+  (`swift test`) needs Xcode itself.
 - At least one of the services above, and optionally their CLIs:
   [Claude Code](https://docs.anthropic.com/en/docs/claude-code),
   [Codex CLI](https://github.com/openai/codex),
@@ -162,6 +164,8 @@ Click the menu bar item to open the panel:
 
 ## Settings
 
+- **Alerts:** turn the 80 % and 90 % notifications on or off (on by default). Each limit alerts once per
+  threshold until it resets. macOS asks for permission the first time.
 - **Icons:** open the custom icons folder and reload icons.
 - **Claude:** sign in or out of claude.ai, or paste a session key.
 - **Grok:** sign in or out of grok.com, and optionally override the usage endpoint if grok.com moves it
@@ -186,11 +190,14 @@ company's brand or press page and follow its usage guidelines.
 
 1. Put a new `AIUsageBar.zip` (a zip of this project) in `~/Downloads`.
 2. The panel shows **Update downloaded**; click **Install**.
-3. The app builds the new version in the background (about a minute), replaces itself and relaunches.
-   The zip is moved to the Trash.
+3. Check the file name and the site it was downloaded from, then confirm. **Installing runs the code in
+   the zip**, so only continue with a file you put there yourself. The app can't prove who made it.
+4. The app builds the new version in the background (about a minute), checks it, replaces itself and
+   relaunches. The zip is moved to the Trash.
 
-Settings, sign-ins and icons carry over. If the build fails, the current version keeps running and the
-panel points to `~/Library/Logs/AIUsageBar/update.log`.
+Settings, sign-ins and icons carry over. If the build or copy fails, the current version keeps running and
+the panel says what went wrong; build output is in `~/Library/Logs/AIUsageBar/update.log`. If the new
+version can't be opened after the swap, the previous one is put back.
 
 From a git checkout you can also just pull and rebuild:
 
@@ -222,7 +229,7 @@ To use a different identity, set `CODESIGN_IDENTITY` before running `bundle.sh`.
 | `~/Library/Logs/AIUsageBar/claude-usage.json` | the last Claude usage response (usage numbers only) |
 | `~/Library/Logs/AIUsageBar/antigravity-user-status.json` | the last Antigravity status response |
 | `~/Library/Logs/AIUsageBar/update.log` | output of the last update build |
-| App preferences (`com.example.AIUsageBar`) | Grok endpoint override, last installed update time |
+| App preferences (`com.example.AIUsageBar`) | Grok endpoint override, last installed update time, alert setting and which alerts were shown |
 | WebKit website data for the app | the live claude.ai / grok.com sessions while running |
 
 **What it never does**
@@ -266,7 +273,8 @@ To use a different identity, set `CODESIGN_IDENTITY` before running `bundle.sh`.
 ### Codex
 
 1. **Session logs (free).** Codex writes `rate_limits` into `~/.codex/sessions/**.jsonl` on every
-   response; the newest one is used. `CODEX_HOME` is respected.
+   response; the newest one is used, along with the plan name when Codex includes it. `CODEX_HOME` is
+   respected.
 2. **Codex app server (live).** When the logs are over 10 minutes old, the app starts
    `codex app-server` in the sandbox and calls `account/rateLimits/read` over JSON-RPC, which also
    returns free full resets.
@@ -325,6 +333,7 @@ Sources/AIUsageBar/
     WebSession.swift          hidden-page website sessions and sign-in windows
     CLIRunner.swift           CLI discovery, trust checks, sandbox, JSON-RPC (from LimitBar)
     Updater.swift             installs new versions from ~/Downloads
+    UsageAlerts.swift         80 % and 90 % notifications
     Helpers.swift             JSON, dates, Keychain and HTTP helpers
   Providers/
     ClaudeAdapter.swift       claude.ai, then claude -p /usage
@@ -337,6 +346,7 @@ Sources/AIUsageBar/
     ProviderIcon.swift        custom icons and the rendered menu bar label
     SettingsView.swift        settings window
     UpdateBanner.swift        update status banner
+Tests/AIUsageBarTests/        parsing, alert and updater tests (swift test)
 ```
 
 ## Adding a service
