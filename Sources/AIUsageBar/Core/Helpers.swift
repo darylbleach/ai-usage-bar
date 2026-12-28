@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import Security
 
 /// Tolerant helpers for poking at JSON we don't fully control.
@@ -75,15 +76,19 @@ enum Keychain {
         return result as? Data
     }
 
-    /// Reads an item only if that needs no prompt; returns nil instead of asking.
+    /// Reads an item without asking for Touch ID or a password to unlock it.
+    /// macOS can still show its "wants to use your confidential information" dialog
+    /// for an item created by a different app or an earlier ad-hoc signed build.
     static func genericPasswordWithoutPrompt(service: String, account: String) -> Data? {
+        let context = LAContext()
+        context.interactionNotAllowed = true
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
-            kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+            kSecUseAuthenticationContext as String: context,
         ]
         var result: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }

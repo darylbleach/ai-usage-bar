@@ -1,0 +1,23 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the app
+        shell: bash # turns on pipefail, so a failed build isn't hidden by tee
+        run: |
+          swift --version
+          ./bundle.sh 2>&1 | tee build.log
+      - name: Fail on compiler warnings
+        run: |
+          if grep "warning:" build.log; then exit 1; fi
