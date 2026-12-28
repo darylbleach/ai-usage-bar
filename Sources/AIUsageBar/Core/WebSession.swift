@@ -235,13 +235,8 @@ private final class PageLoader: NSObject, WKNavigationDelegate {
 /// usage can be read, then the menu refreshes.
 @MainActor
 final class WebLoginWindow: NSObject, NSWindowDelegate {
-    static let grok = WebLoginWindow(session: .grok) {
-        (try? await GrokAdapter().fetch()) != nil
-    }
-
-    static let claude = WebLoginWindow(session: .claude) {
-        (try? await ClaudeAdapter().fetchFromWeb()) != nil
-    }
+    static let grok = WebLoginWindow(session: .grok, provider: .grok)
+    static let claude = WebLoginWindow(session: .claude, provider: .claude)
 
     static func forProvider(_ provider: ProviderID) -> WebLoginWindow? {
         switch provider {
@@ -253,13 +248,21 @@ final class WebLoginWindow: NSObject, NSWindowDelegate {
 
     var onClose: (() -> Void)?
     private let session: WebSession
-    private let verify: @MainActor () async -> Bool
+    private let provider: ProviderID
     private var window: NSWindow?
     private var checkTask: Task<Void, Never>?
 
-    private init(session: WebSession, verify: @escaping @MainActor () async -> Bool) {
+    private init(session: WebSession, provider: ProviderID) {
         self.session = session
-        self.verify = verify
+        self.provider = provider
+    }
+
+    private func canReadUsage() async -> Bool {
+        switch provider {
+        case .grok: return (try? await GrokAdapter().fetch()) != nil
+        case .claude: return (try? await ClaudeAdapter().fetchFromWeb()) != nil
+        default: return false
+        }
     }
 
     func show() {
@@ -300,7 +303,7 @@ final class WebLoginWindow: NSObject, NSWindowDelegate {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(3))
                 guard let self else { return }
-                if await self.verify() {
+                if await self.canReadUsage() {
                     self.window?.close()
                     return
                 }
