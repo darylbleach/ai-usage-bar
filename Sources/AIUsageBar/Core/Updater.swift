@@ -22,23 +22,47 @@ final class Updater {
         .appendingPathComponent("Library/Logs/AIUsageBar/update.log")
 
     @ObservationIgnored private let installedKey = "update.installedZipDate"
-    @ObservationIgnored private let downloads = FileManager.default.homeDirectoryForCurrentUser
+    @ObservationIgnored private var isScanning = false
+    @ObservationIgnored private let findZip: @Sendable () -> FoundZip?
+
+    struct FoundZip: Sendable {
+        let url: URL
+        let date: Date
+    }
+
+    nonisolated private static let downloads = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Downloads", isDirectory: true)
 
-    init() {
+    init(findZip: @escaping @Sendable () -> FoundZip? = { Updater.newestZip(in: Updater.downloads) }) {
+        self.findZip = findZip
         // First launch: ignore zips that are already sitting in Downloads.
         if UserDefaults.standard.object(forKey: installedKey) == nil {
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: installedKey)
         }
     }
 
+    /// Looks in the background: reading Downloads blocks until you answer macOS's permission
+    /// question, which would otherwise freeze the whole app.
     func check() {
-        switch state {
-        case .building, .failed: return
-        default: break
+        guard !isScanning, canUpdateState else { return }
+        isScanning = true
+        DispatchQueue.global(qos: .utility).async { [findZip] in
+            let zip = findZip()
+            Task { @MainActor in self.finishCheck(zip) }
         }
-        guard let zip = newestZip(),
-              zip.date.timeIntervalSince1970 > UserDefaults.standard.double(forKey: installedKey) else {
+    }
+
+    private var canUpdateState: Bool {
+        switch state {
+        case .building, .failed: return false
+        default: return true
+        }
+    }
+
+    private func finishCheck(_ zip: FoundZip?) {
+        isScanning = false
+        guard canUpdateState else { return }
+        guard let zip, zip.date.timeIntervalSince1970 > UserDefaults.standard.double(forKey: installedKey) else {
             state = .idle
             return
         }
@@ -114,17 +138,17 @@ final class Updater {
 
     // MARK: - Steps
 
-    private func newestZip() -> (url: URL, date: Date)? {
+    nonisolated static func newestZip(in folder: URL) -> FoundZip? {
         let keys: [URLResourceKey] = [.contentModificationDateKey]
         guard let items = try? FileManager.default.contentsOfDirectory(
-            at: downloads, includingPropertiesForKeys: keys
+            at: folder, includingPropertiesForKeys: keys
         ) else { return nil }
 
         return items
             .filter { $0.lastPathComponent.hasPrefix("AIUsageBar") && $0.pathExtension == "zip" }
-            .map { url -> (url: URL, date: Date) in
+            .map { url -> FoundZip in
                 let date = (try? url.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast
-                return (url: url, date: date)
+                return FoundZip(url: url, date: date)
             }
             .max { $0.date < $1.date }
     }

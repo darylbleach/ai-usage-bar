@@ -39,6 +39,7 @@ struct MenuContent: View {
 
 private struct FooterBar: View {
     @Environment(UsageStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
 
     var body: some View {
@@ -58,12 +59,15 @@ private struct FooterBar: View {
 
             Spacer()
 
-            SettingsLink {
+            Button {
+                dismiss() // the panel floats above normal windows and would cover Settings
+                SettingsWindow.shared.show(store: store)
+            } label: {
                 Image(systemName: "gearshape")
             }
-            .simultaneousGesture(TapGesture().onEnded {
-                NSApp.activate(ignoringOtherApps: true)
-            })
+            .keyboardShortcut(",")
+            .help("Settings")
+            .accessibilityLabel("Settings")
 
             Button("Quit") { NSApp.terminate(nil) }
                 .keyboardShortcut("q")
