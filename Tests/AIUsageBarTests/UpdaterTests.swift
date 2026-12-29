@@ -115,6 +115,30 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: dir.appendingPathComponent("Apps").path), [])
     }
 
+    // MARK: - Finding updates
+
+    /// Reading Downloads can block for as long as macOS's permission question is open.
+    @MainActor
+    func testCheckDoesNotWaitForDownloads() async throws {
+        let answered = DispatchSemaphore(value: 0)
+        let zip = URL(fileURLWithPath: "/tmp/AIUsageBar-test.zip")
+        let updater = Updater(findZip: {
+            // Times out so that a regression fails the test instead of hanging it.
+            _ = answered.wait(timeout: .now() + 5)
+            return Updater.FoundZip(url: zip, date: .distantFuture)
+        })
+        let started = Date()
+        updater.check()
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1)
+        XCTAssertEqual(updater.state, .idle)
+
+        answered.signal()
+        for _ in 0..<100 where updater.state == .idle {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(updater.state, .available(zip))
+    }
+
     // MARK: - Download source
 
     func testDownloadSource() throws {
