@@ -337,7 +337,7 @@ Resources/
   Info.plist                  menu-bar-only app (LSUIElement)
   cli.sb                      sandbox profile for vendor CLIs (from LimitBar)
 Sources/AIUsageBar/
-  AIUsageBarApp.swift         app entry: menu bar item, panel, settings
+  AIUsageBarApp.swift         app entry: menu bar item, panel
   Core/
     Models.swift              providers, usage windows, snapshots, adapter protocol
     UsageStore.swift          polling, merging results, menu bar summary
@@ -357,7 +357,8 @@ Sources/AIUsageBar/
     MenuContent.swift         panel layout and footer
     ProviderCard.swift        per-service card and usage rows
     ProviderIcon.swift        custom icons and the rendered menu bar label
-    SettingsView.swift        settings window
+    SettingsView.swift        what's in Settings
+    SettingsWindow.swift      opens the settings window in front
     UpdateBanner.swift        update status banner
 Tests/AIUsageBarTests/        parsing, alert and updater tests (swift test)
 ```

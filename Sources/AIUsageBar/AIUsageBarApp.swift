@@ -12,10 +12,5 @@ struct AIUsageBarApp: App {
             MenuBarLabel(store: store)
         }
         .menuBarExtraStyle(.window)
-
-        Settings {
-            SettingsView()
-                .environment(store)
-        }
     }
 }
