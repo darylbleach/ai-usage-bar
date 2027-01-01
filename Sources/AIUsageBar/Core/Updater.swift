@@ -184,6 +184,19 @@ final class Updater {
         return id
     }
 
+    /// Host or URL from the zip's "Where from" extended attribute, when present.
+    nonisolated static func downloadSource(of file: URL) -> String? {
+        let name = "com.apple.metadata:kMDItemWhereFroms"
+        let size = getxattr(file.path, name, nil, 0, 0, 0)
+        guard size > 0 else { return nil }
+        var data = Data(count: size)
+        let read = data.withUnsafeMutableBytes { getxattr(file.path, name, $0.baseAddress, size, 0, 0) }
+        guard read == size,
+              let list = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String],
+              let first = list.first(where: { !$0.isEmpty }) else { return nil }
+        return URL(string: first)?.host ?? first
+    }
+
     enum BuildResult: Sendable {
         case success(URL)
         case failure(String)

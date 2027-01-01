@@ -32,7 +32,7 @@ struct ClaudeAdapter: UsageAdapter {
     // MARK: - claude.ai
 
     func fetchFromWeb() async throws -> ProviderSnapshot {
-        let session = WebSession.claude
+        let session = await MainActor.run { WebSession.claude }
         await session.restoreSavedCookiesIfNeeded()
         let cookies = await session.cookies()
         guard !cookies.isEmpty else {

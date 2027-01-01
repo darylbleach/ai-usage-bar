@@ -17,7 +17,7 @@ struct GrokAdapter: UsageAdapter {
     let provider: ProviderID = .grok
 
     func fetch() async throws -> ProviderSnapshot {
-        let session = WebSession.grok
+        let session = await MainActor.run { WebSession.grok }
         await session.restoreSavedCookiesIfNeeded()
         guard !(await session.cookies()).isEmpty else {
             throw AdapterError.needsLogin("Sign in to grok.com")
