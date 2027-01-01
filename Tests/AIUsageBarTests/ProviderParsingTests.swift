@@ -78,6 +78,13 @@ final class ProviderParsingTests: XCTestCase {
         guard case .failure(.badResponse) = CodexAdapter.snapshot(fromServer: [:]) else { return XCTFail() }
     }
 
+    func testCodexClearsExpiredLiveWindow() {
+        let past = Date().addingTimeInterval(-3600)
+        let window = CodexAdapter.normalizedWindow(label: "Weekly", usedPercent: 15, resetsAt: past)
+        XCTAssertEqual(window.usedPercent, 0)
+        XCTAssertNil(window.resetsAt)
+    }
+
     func testCodexSessionLogUsesNewestReadingAndItsPlan() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

@@ -27,21 +27,58 @@ struct AntigravityAdapter: UsageAdapter {
     /// the app open and says which limits are 5-hour vs weekly. Falls back to the running app.
     func fetch() async throws -> ProviderSnapshot {
         if let cached = Self.cliCache.fresh() { return cached }
-        if Self.cliAttempts.allow(),
-           let snapshot = await Task.detached(operation: { Self.cliSnapshot() }).value {
-            Self.cliCache.store(snapshot)
-            return snapshot
+        var cliNote: String?
+        if Self.cliAttempts.allow() {
+            switch await Task.detached(operation: { Self.cliSnapshotResult() }).value {
+            case .success(let snapshot):
+                Self.cliCache.store(snapshot)
+                return snapshot
+            case .failure(let reason):
+                cliNote = reason
+            }
+        } else {
+            cliNote = "Antigravity CLI checks run at most every 10 minutes"
         }
-        return try await fetchFromApp()
+
+        do {
+            return try await fetchFromApp()
+        } catch {
+            if let cliNote {
+                throw AdapterError.notConfigured("\(cliNote). Open Antigravity or sign in to the agy CLI")
+            }
+            throw error
+        }
+    }
+
+    enum CLISnapshotResult: Sendable {
+        case success(ProviderSnapshot)
+        case failure(String)
     }
 
     /// nil when agy isn't installed, isn't signed in, or reports no tracked model.
     private static func cliSnapshot() -> ProviderSnapshot? {
-        guard case .ok(let bin) = CLI.find("agy"),
-              let box = Sandbox.wrap(.antigravity, bin, ["-p", "/quota", "--output-format", "json", "--print-timeout", "30s"]),
-              let out = CLI.run(box.argv[0], Array(box.argv.dropFirst()), timeout: 40, extraEnv: box.env, envFor: box.binary)
-        else { return nil }
-        return snapshot(fromCLI: out.data)
+        if case .success(let s) = cliSnapshotResult() { return s }
+        return nil
+    }
+
+    private static func cliSnapshotResult() -> CLISnapshotResult {
+        switch CLI.find("agy") {
+        case .missing:
+            return .failure("Antigravity CLI (agy) not found on PATH")
+        case .untrusted:
+            return .failure("Antigravity CLI path failed the trust check")
+        case .ok(let bin):
+            guard let box = Sandbox.wrap(.antigravity, bin, ["-p", "/quota", "--output-format", "json", "--print-timeout", "30s"]) else {
+                return .failure("Can't run agy in the sandbox (cli.sb missing?)")
+            }
+            guard let out = CLI.run(box.argv[0], Array(box.argv.dropFirst()), timeout: 40, extraEnv: box.env, envFor: box.binary) else {
+                return .failure("agy didn't answer (try signing in with agy)")
+            }
+            guard let snapshot = snapshot(fromCLI: out.data) else {
+                return .failure("agy returned no \(trackedModels.joined(separator: ", ")) quota")
+            }
+            return .success(snapshot)
+        }
     }
 
     /// Parses the JSON printed by `agy -p /quota --output-format json`.

@@ -161,13 +161,17 @@ enum CLI {
     /// The executable for `name`: an explicit path from `defaults write io.github.dancik.limitbar <name>Path
     /// /abs/path` first, then the fixed search path. Only files that pass `trusted` are ever run.
     static func find(_ name: String) -> Found {
+        func found(_ p: String) -> Found {
+            guard trusted(p) else { return .untrusted(p) }
+            return .ok(Sandbox.real(p) ?? p)
+        }
         if let p = UserDefaults.standard.string(forKey: "\(name)Path"), p.hasPrefix("/") {
             guard FileManager.default.fileExists(atPath: p) else { return .missing }
-            return trusted(p) ? .ok(p) : .untrusted(p)
+            return found(p)
         }
         for dir in searchPath {
             let p = "\(dir)/\(name)"
-            if FileManager.default.isExecutableFile(atPath: p) { return trusted(p) ? .ok(p) : .untrusted(p) }
+            if FileManager.default.isExecutableFile(atPath: p) { return found(p) }
         }
         return .missing
     }
@@ -340,10 +344,17 @@ enum Sandbox {
         case .codex:
             // Homebrew: <Caskroom>/codex/<version>/bin/codex → the version folder.
             // npm: bin/codex.js starts a native binary from a sibling @openai package → the @openai folder.
+            // standalone: ~/.codex/packages/standalone/releases/<version>/bin/codex → the releases folder.
             state = "\(home)/.codex"
             let pkg = (dir as NSString).deletingLastPathComponent
             let parent = (pkg as NSString).deletingLastPathComponent
-            execDir = (parent as NSString).lastPathComponent.hasPrefix("@") ? parent : pkg
+            if (parent as NSString).lastPathComponent == "releases" {
+                execDir = parent
+            } else if (parent as NSString).lastPathComponent.hasPrefix("@") {
+                execDir = parent
+            } else {
+                execDir = pkg
+            }
         case .antigravity:
             state = "\(home)/.gemini"; execDir = "\(home)/.gemini/antigravity-cli/bin"
         case .claude:

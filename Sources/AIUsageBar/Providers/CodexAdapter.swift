@@ -65,7 +65,7 @@ struct CodexAdapter: UsageAdapter {
         let windows = ["primary", "secondary"].compactMap { key -> UsageWindow? in
             guard let w = limits[key] as? [String: Any],
                   let used = JSONValue.double(w["usedPercent"]) else { return nil }
-            return UsageWindow(
+            return Self.normalizedWindow(
                 label: label(forMinutes: JSONValue.double(w["windowDurationMins"])),
                 usedPercent: used,
                 resetsAt: JSONValue.date(w["resetsAt"])
@@ -134,22 +134,28 @@ struct CodexAdapter: UsageAdapter {
 
     private func window(_ any: Any?, observedAt: Date) -> UsageWindow? {
         guard let dict = any as? [String: Any],
-              var used = JSONValue.double(dict["used_percent"]) else { return nil }
+              let used = JSONValue.double(dict["used_percent"]) else { return nil }
 
         var reset = JSONValue.date(dict["resets_at"])
         if reset == nil, let secs = JSONValue.double(dict["resets_in_seconds"]) {
             reset = observedAt.addingTimeInterval(secs)
         }
-        // If the window has rolled over since the log was written, it's back to zero.
-        if let r = reset, r < Date() {
-            used = 0
-            reset = nil
-        }
-        return UsageWindow(
+        return Self.normalizedWindow(
             label: Self.label(forMinutes: JSONValue.double(dict["window_minutes"])),
             usedPercent: used,
             resetsAt: reset
         )
+    }
+
+    /// If the rolling window has ended, treat usage as cleared (same rule for live and log readings).
+    static func normalizedWindow(label: String, usedPercent: Double, resetsAt: Date?) -> UsageWindow {
+        var used = usedPercent
+        var reset = resetsAt
+        if let r = reset, r < Date() {
+            used = 0
+            reset = nil
+        }
+        return UsageWindow(label: label, usedPercent: used, resetsAt: reset)
     }
 
     static func label(forMinutes minutes: Double?) -> String {

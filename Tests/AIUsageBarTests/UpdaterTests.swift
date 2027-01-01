@@ -117,6 +117,54 @@ final class UpdaterTests: XCTestCase {
 
     // MARK: - Download source
 
+    func testZipContainsPackageSwiftRejectsIconsOnlyArchive() throws {
+        let icons = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Downloads/AIUsageBar-icons.zip")
+        try write("", "icons-only/claude.png")
+        let zip = dir.appendingPathComponent("AIUsageBar-icons-test.zip")
+        XCTAssertEqual(Shell.run("/usr/bin/ditto", ["-c", "-k", "--keepParent",
+                                                    dir.appendingPathComponent("icons-only").path, zip.path]).status, 0)
+        XCTAssertFalse(Updater.zipContainsPackageSwift(zip))
+    }
+
+    func testZipProjectFingerprint() throws {
+        guard case .success(let built) = try build(id: id) else { return XCTFail(read("update.log") ?? "") }
+        let zip = dir.appendingPathComponent("AIUsageBar-release.zip")
+        XCTAssertEqual(Shell.run("/usr/bin/ditto", ["-c", "-k", "--keepParent",
+                                                    built.deletingLastPathComponent().deletingLastPathComponent().path,
+                                                    zip.path]).status, 0)
+        let fingerprint = Updater.zipProjectFingerprint(zip)
+        XCTAssertTrue(fingerprint?.contains("Package.swift") ?? false)
+        XCTAssertTrue(fingerprint?.contains(id) ?? false)
+    }
+
+    func testZipContainsPackageSwiftAcceptsTwoFolderDepth() throws {
+        try write("", "a/b/Package.swift")
+        let zip = dir.appendingPathComponent("AIUsageBar-nested.zip")
+        XCTAssertEqual(Shell.run("/usr/bin/ditto", ["-c", "-k", "--keepParent",
+                                                    dir.appendingPathComponent("a").path, zip.path]).status, 0)
+        XCTAssertTrue(Updater.zipContainsPackageSwift(zip))
+    }
+
+    func testNewestValidZipSkipsNewerIconsForOlderProject() throws {
+        let folder = dir.appendingPathComponent("downloads")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try write("", "icons/claude.png")
+        try write("", "project/Package.swift")
+        let icons = folder.appendingPathComponent("AIUsageBar-icons.zip")
+        let project = folder.appendingPathComponent("AIUsageBar (1).zip")
+        XCTAssertEqual(Shell.run("/usr/bin/ditto", ["-c", "-k", "--keepParent",
+                                                    dir.appendingPathComponent("icons").path, icons.path]).status, 0)
+        XCTAssertEqual(Shell.run("/usr/bin/ditto", ["-c", "-k", "--keepParent",
+                                                    dir.appendingPathComponent("project").path, project.path]).status, 0)
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2_000)],
+                             ofItemAtPath: project.path)
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 3_000)],
+                             ofItemAtPath: icons.path)
+        let picked = Updater.newestValidZip(in: folder)
+        XCTAssertEqual(picked?.url.lastPathComponent, "AIUsageBar (1).zip")
+    }
+
     func testDownloadSource() throws {
         try write("zip", "a.zip")
         let file = dir.appendingPathComponent("a.zip")
