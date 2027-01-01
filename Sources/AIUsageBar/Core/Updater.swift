@@ -32,7 +32,10 @@ final class Updater {
 
     func check() {
         switch state {
-        case .building, .failed: return
+        case .building: return
+        case .failed:
+            if Self.newestValidZip(in: downloads) == nil { state = .idle }
+            return
         default: break
         }
         guard let zip = newestZip(),
@@ -55,6 +58,9 @@ final class Updater {
             state = .failed("Run the built .app to install updates")
             return
         }
+        let bundleID = Bundle.main.bundleIdentifier ?? "unknown"
+        let source = Self.downloadSource(of: zip)
+        guard confirm(zip: zip, source: source, expectedBundleID: bundleID) else { return }
 
         state = .building
         Task {
@@ -68,9 +74,35 @@ final class Updater {
         }
     }
 
+    private func confirm(zip: URL, source: String?, expectedBundleID: String) -> Bool {
+        let name = zip.lastPathComponent
+        let fingerprint = Self.zipProjectFingerprint(zip) ?? "Project: (couldn't read the zip)"
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Install the update from \(name)?"
+        alert.informativeText = """
+        Downloaded from: \(source ?? "unknown (macOS has no record)")}
+        \(fingerprint)
+        Expected bundle ID: \(expectedBundleID)
+
+        Installing builds and runs the code in this file with your account's access. \
+        Only continue if you put it there yourself and trust where it came from.
+        """
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Install")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
     // MARK: - Steps
 
     private func newestZip() -> (url: URL, date: Date)? {
+        Self.newestValidZip(in: downloads)
+    }
+
+    /// Newest `AIUsageBar*.zip` in `downloads` that looks like a project update (has `Package.swift`).
+    /// Browser-renamed copies such as `AIUsageBar (1).zip` qualify; icon-only archives do not.
+    nonisolated static func newestValidZip(in downloads: URL) -> (url: URL, date: Date)? {
         let keys: [URLResourceKey] = [.contentModificationDateKey]
         guard let items = try? FileManager.default.contentsOfDirectory(
             at: downloads, includingPropertiesForKeys: keys
@@ -78,11 +110,78 @@ final class Updater {
 
         return items
             .filter { $0.lastPathComponent.hasPrefix("AIUsageBar") && $0.pathExtension == "zip" }
-            .map { url -> (url: URL, date: Date) in
+            .compactMap { url -> (url: URL, date: Date)? in
+                guard zipContainsPackageSwift(url) else { return nil }
                 let date = (try? url.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast
                 return (url: url, date: date)
             }
             .max { $0.date < $1.date }
+    }
+
+    /// Matches the build script: `Package.swift` within three levels, not under `__MACOSX`.
+    nonisolated static func zipContainsPackageSwift(_ zip: URL) -> Bool {
+        guard let names = zipEntryNames(in: zip) else { return false }
+        return names.contains { isProjectPackageEntry($0) }
+    }
+
+    nonisolated private static func zipEntryNames(in zip: URL) -> [String]? {
+        let pipe = Pipe()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        process.arguments = ["-l", zip.path]
+        process.standardOutput = pipe
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { return nil }
+        let text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        return text.split(separator: "\n").compactMap { unzipListingEntryName(String($0)) }
+    }
+
+    nonisolated private static func unzipListingEntryName(_ line: String) -> String? {
+        let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+        guard parts.count >= 4, parts[0].allSatisfy(\.isNumber) else { return nil }
+        return parts.dropFirst(3).joined(separator: " ")
+    }
+
+    nonisolated private static func isProjectPackageEntry(_ name: String) -> Bool {
+        guard !name.contains("__MACOSX") else { return false }
+        let parts = name.split(separator: "/")
+        guard parts.last == "Package.swift", parts.count <= 3 else { return false }
+        return true
+    }
+
+    /// One-line summary for the install confirmation alert.
+    nonisolated static func zipProjectFingerprint(_ zip: URL) -> String? {
+        guard let names = zipEntryNames(in: zip),
+              let package = names.first(where: { isProjectPackageEntry($0) }) else { return nil }
+        let root = (package as NSString).deletingLastPathComponent
+        let plist = root.isEmpty ? "Resources/Info.plist" : "\(root)/Resources/Info.plist"
+        let id = names.contains(plist) ? bundleIdentifier(in: zip, entry: plist) : nil
+        if let id { return "Project: \(package), bundle ID \(id)" }
+        return "Project: \(package)"
+    }
+
+    nonisolated private static func bundleIdentifier(in zip: URL, entry: String) -> String? {
+        let pipe = Pipe()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        process.arguments = ["-p", zip.path, entry]
+        process.standardOutput = pipe
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { return nil }
+        let xml = pipe.fileHandleForReading.readDataToEndOfFile()
+        guard let plist = try? PropertyListSerialization.propertyList(from: xml, format: nil) as? [String: Any],
+              let id = plist["CFBundleIdentifier"] as? String else { return nil }
+        return id
     }
 
     enum BuildResult: Sendable {
